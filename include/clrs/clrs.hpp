@@ -24,6 +24,9 @@ enum class [[nodiscard]] SignStatus {
     InvalidKey // Invalid secret scalar or public/secret keypair mismatch
 };
 
+// Generates a fresh secp256k1 KeyPair.
+[[nodiscard]] KeyPair GenerateKeyPair();
+
 // Produces a context-aware linkable ring signature over `message` under `ring` and `context`.
 Result<Signature, SignStatus> Sign(
     std::span<const std::uint8_t> message,
@@ -37,10 +40,5 @@ Result<Signature, SignStatus> Sign(
     const Ring& ring,
     const ContextId& context,
     const Signature& signature);
-
-// Returns true if two signatures share the same context-bound key image.
-[[nodiscard]] bool AreLinked(
-    const Signature& lhs,
-    const Signature& rhs);
 
 } // namespace clrs

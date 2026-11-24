@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(CLRS_BUILD_TESTS "Build CLRS unit tests" ON)
+
 if(NOT TARGET OpenSSL::Crypto)
     if(APPLE AND NOT DEFINED OPENSSL_ROOT_DIR)
         if(EXISTS "/opt/homebrew/opt/openssl@3")
@@ -44,6 +46,9 @@ add_library(clrs STATIC
     src/types.cpp
     src/ring.cpp
     src/clrs.cpp
+    src/crypto/random.cpp
+    src/crypto/sha256.cpp
+    src/crypto/secp256k1.cpp
 )
 add_library(clrs::clrs ALIAS clrs)
 target_compile_features(clrs PUBLIC cxx_std_20)
@@ -56,3 +61,31 @@ target_link_libraries(clrs
         OpenSSL::Crypto
         secp256k1
 )
+
+if(CLRS_BUILD_TESTS)
+    include(CTest)
+    enable_testing()
+
+    if(NOT TARGET GTest::gtest_main)
+        include(FetchContent)
+        set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            googletest
+            GIT_REPOSITORY https://github.com/google/googletest.git
+            GIT_TAG        v1.17.0
+            GIT_SHALLOW    TRUE
+        )
+        FetchContent_MakeAvailable(googletest)
+    endif()
+
+    include(GoogleTest)
+    add_executable(clrs_crypto_test
+        tests/crypto/random_test.cpp
+        tests/crypto/sha256_test.cpp
+        tests/crypto/secp256k1_test.cpp
+    )
+    target_include_directories(clrs_crypto_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(clrs_crypto_test PRIVATE clrs::clrs GTest::gtest_main)
+    gtest_discover_tests(clrs_crypto_test)
+endif()
