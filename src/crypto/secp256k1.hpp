@@ -45,8 +45,9 @@ using Point = std::array<std::uint8_t, 33>; // Compressed secp256k1 point
     std::span<const std::uint8_t, 32> b);
 
 // Deterministic hash-to-point H_p(data) onto secp256k1 via try-and-increment:
-// first valid compressed point 0x02 || SHA-256("CLRS-Hp:" || uint32_be(ctr) || parts...).
-// Variable-time in the retry loop; callers must pass only public inputs (e.g., P_j || ctx).
+// finds first valid x = SHA-256("CLRS-Hp:" || uint32_be(ctr) || parts...), then derives
+// an unbiased parity byte (0x02 or 0x03) from SHA-256("CLRS-Hp-sign:" || x)[0] & 1.
+// Variable-time in the retry loop; callers must pass only public inputs (e.g., H(Ring) || P_j || ctx).
 [[nodiscard]] Point HashToPoint(std::span<const std::uint8_t> data);
 [[nodiscard]] Point HashToPoint(std::initializer_list<std::span<const std::uint8_t>> parts);
 [[nodiscard]] Point HashToPoint(std::span<const std::span<const std::uint8_t>> parts);

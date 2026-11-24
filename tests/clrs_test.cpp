@@ -155,6 +155,19 @@ TEST(ClrsTest, ContextBoundLinkabilityAndUnlinkability) {
 
     // Different signers + same context -> distinct key images
     EXPECT_NE(sig_a1.value->key_image, sig_other.value->key_image);
+
+    // Same signer + same context across distinct rings -> distinct key images (cross-ring unlinkability)
+    const KeyPair extra_member = GenerateKeyPair();
+    const std::vector<PublicKey> ring_b_keys = {pairs[0].public_key, pairs[1].public_key, extra_member.public_key};
+    const Result<Ring, RingStatus> ring_b = Ring::Create(ring_b_keys);
+    ASSERT_TRUE(ring_b.has_value());
+
+    const Result<Signature, SignStatus> sig_other_ring =
+        Sign(AsBytes("message 1"), *ring_b.value, ctx_a, pairs[0]);
+    ASSERT_TRUE(sig_other_ring.has_value());
+    EXPECT_TRUE(Verify(AsBytes("message 1"), *ring_b.value, ctx_a, *sig_other_ring.value));
+    EXPECT_NE(sig_a1.value->key_image, sig_other_ring.value->key_image);
+    EXPECT_FALSE(Verify(AsBytes("message 1"), *ring_res.value, ctx_a, *sig_other_ring.value));
 }
 
 TEST(ClrsTest, SignRejectsOutsiderAndInvalidKeys) {

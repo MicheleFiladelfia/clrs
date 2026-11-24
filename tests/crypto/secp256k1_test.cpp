@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -255,6 +256,19 @@ TEST(CryptoHashToCurveTest, HashToPointDeterministicValidAndMultipart) {
 
     const std::vector<std::span<const std::uint8_t>> dyn = {AsBytes("a"), AsBytes("b"), AsBytes("c")};
     EXPECT_EQ(HashToPoint(std::span<const std::span<const std::uint8_t>>{dyn}), HashToPoint(AsBytes("abc")));
+
+    // Unbiased parity: across 64 distinct inputs, both 0x02 (even y) and 0x03 (odd y) must appear
+    bool saw_even = false;
+    bool saw_odd  = false;
+    for (int i = 0; i < 64; ++i) {
+        const std::string label = "parity-sample-" + std::to_string(i);
+        const Point pt = HashToPoint(AsBytes(label));
+        ASSERT_TRUE(IsValidPoint(pt));
+        saw_even = saw_even || (pt[0] == 0x02);
+        saw_odd  = saw_odd  || (pt[0] == 0x03);
+    }
+    EXPECT_TRUE(saw_even);
+    EXPECT_TRUE(saw_odd);
 }
 
 TEST(CryptoHashToCurveTest, HashToScalarDeterministicValidAndDomainSeparated) {

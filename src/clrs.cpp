@@ -1,7 +1,10 @@
 #include "clrs/clrs.hpp"
 #include "crypto/random.hpp"
 #include "crypto/secp256k1.hpp"
+#include "crypto/sha256_internal.hpp"
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -14,6 +17,32 @@ struct Commitments {
     crypto::Point r;
 };
 
+std::array<std::uint8_t, 8> EncodeU64Be(std::uint64_t value) noexcept {
+    return {
+        static_cast<std::uint8_t>((value >> 56) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 48) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 40) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 32) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 24) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 16) & 0xFFU),
+        static_cast<std::uint8_t>((value >> 8) & 0xFFU),
+        static_cast<std::uint8_t>(value & 0xFFU),
+    };
+}
+
+crypto::Hash256 ComputeRingDigest(const Ring& ring) {
+    static constexpr std::array<std::uint8_t, 10> kRingDomainTag = {
+        'C', 'L', 'R', 'S', '-', 'R', 'i', 'n', 'g', ':'
+    };
+    crypto::detail::Sha256Ctx hasher;
+    hasher.Update(kRingDomainTag);
+    hasher.UpdateU32Be(static_cast<std::uint32_t>(ring.size()));
+    for (const PublicKey& key : ring) {
+        hasher.Update(key.view());
+    }
+    return hasher.FinalizeAndReset();
+}
+
 bool IsValidKeyPair(const KeyPair& keys) {
     if (!crypto::IsValidScalar(keys.secret_key.view())) {
         return false;
@@ -22,21 +51,50 @@ bool IsValidKeyPair(const KeyPair& keys) {
     return derived.has_value() && *derived == keys.public_key.bytes;
 }
 
-crypto::Point HashKeyWithContext(const PublicKey& key, const ContextId& context) {
+crypto::Point HashKeyWithContext(
+    const crypto::Hash256& ring_digest,
+    const PublicKey& key,
+    const ContextId& context) {
+    const std::array<std::uint8_t, 8> ctx_len = EncodeU64Be(context.value.size());
     const std::span<const std::uint8_t> ctx_bytes(
         reinterpret_cast<const std::uint8_t*>(context.value.data()),
         context.value.size());
-    return crypto::HashToPoint({key.view(), ctx_bytes});
+    return crypto::HashToPoint({ring_digest, key.view(), ctx_len, ctx_bytes});
 }
 
-// Computes L_j = s_j * G + c_j * P_j and R_j = s_j * H_p(P_j || ctx) + c_j * I.
+Scalar ComputeChallenge(
+    const crypto::Hash256& ring_digest,
+    const ContextId& context,
+    const KeyImage& key_image,
+    std::span<const std::uint8_t> message,
+    const crypto::Point& l,
+    const crypto::Point& r) {
+    const std::array<std::uint8_t, 8> ctx_len = EncodeU64Be(context.value.size());
+    const std::span<const std::uint8_t> ctx_bytes(
+        reinterpret_cast<const std::uint8_t*>(context.value.data()),
+        context.value.size());
+    const std::array<std::uint8_t, 8> msg_len = EncodeU64Be(message.size());
+    return crypto::HashToScalar({
+        ring_digest,
+        ctx_len,
+        ctx_bytes,
+        key_image.view(),
+        msg_len,
+        message,
+        l,
+        r,
+    });
+}
+
+// Computes L_j = s_j * G + c_j * P_j and R_j = s_j * H_p(H(Ring) || P_j || len(ctx) || ctx) + c_j * I.
 std::optional<Commitments> ComputeCommitments(
+    const crypto::Hash256& ring_digest,
     const PublicKey& member_key,
     const KeyImage& key_image,
     const Scalar& response,
     const Scalar& challenge,
     const ContextId& context) {
-    const crypto::Point hp = HashKeyWithContext(member_key, context);
+    const crypto::Point hp = HashKeyWithContext(ring_digest, member_key, context);
 
     const std::optional<crypto::Point> s_g = crypto::ScalarMulBase(response.view());
     const std::optional<crypto::Point> c_p = crypto::ScalarMul(member_key.view(), challenge.view());
@@ -84,9 +142,11 @@ Result<Signature, SignStatus> Sign(
         return Result<Signature, SignStatus>::Err(SignStatus::SignerNotInRing);
     }
 
-    // 2. Compute context-bound key image: I = x_i * H_p(P_i || ctx).
+    // 2. Compute canonical ring digest H(Ring) and context/ring-bound key image:
+    //    I = x_i * H_p(H(Ring) || P_i || len(ctx) || ctx).
     const std::size_t ring_size = ring.size();
-    const crypto::Point hp_signer = HashKeyWithContext(ring[*signer_index], context);
+    const crypto::Hash256 ring_digest = ComputeRingDigest(ring);
+    const crypto::Point hp_signer = HashKeyWithContext(ring_digest, ring[*signer_index], context);
     const std::optional<crypto::Point> key_image_point =
         crypto::ScalarMul(hp_signer, signer_keys.secret_key.view());
     if (!key_image_point) {
@@ -94,7 +154,7 @@ Result<Signature, SignStatus> Sign(
     }
 
     // 3. Sample ephemeral nonce alpha and compute initial commitments:
-    //    L_i = alpha * G, R_i = alpha * H_p(P_i || ctx).
+    //    L_i = alpha * G, R_i = alpha * H_p(H(Ring) || P_i || len(ctx) || ctx).
     const SecretScalar alpha = crypto::RandomSecretScalar();
     const std::optional<crypto::Point> l_signer = crypto::ScalarMulBase(alpha.view());
     const std::optional<crypto::Point> r_signer = crypto::ScalarMul(hp_signer, alpha.view());
@@ -106,8 +166,10 @@ Result<Signature, SignStatus> Sign(
     signature.key_image = KeyImage{*key_image_point};
     signature.responses.resize(ring_size);
 
-    // 4. Seed the challenge chain: c_{(i+1) mod N} = H_s(m || L_i || R_i).
-    Scalar challenge = crypto::HashToScalar({message, *l_signer, *r_signer});
+    // 4. Seed the challenge chain:
+    //    c_{(i+1) mod N} = H_s(H(Ring) || len(ctx) || ctx || I || len(m) || m || L_i || R_i).
+    Scalar challenge =
+        ComputeChallenge(ring_digest, context, signature.key_image, message, *l_signer, *r_signer);
     if ((*signer_index + 1) % ring_size == 0) {
         signature.c0 = challenge;
     }
@@ -115,19 +177,20 @@ Result<Signature, SignStatus> Sign(
     // 5. Simulate every other ring member j != i around the ring:
     //    s_j <- random scalar
     //    L_j = s_j * G + c_j * P_j
-    //    R_j = s_j * H_p(P_j || ctx) + c_j * I
-    //    c_{(j+1) mod N} = H_s(m || L_j || R_j)
+    //    R_j = s_j * H_p(H(Ring) || P_j || len(ctx) || ctx) + c_j * I
+    //    c_{(j+1) mod N} = H_s(H(Ring) || len(ctx) || ctx || I || len(m) || m || L_j || R_j)
     for (std::size_t offset = 1; offset < ring_size; ++offset) {
         const std::size_t index = (*signer_index + offset) % ring_size;
         signature.responses[index] = crypto::RandomScalar();
 
         const std::optional<Commitments> step = ComputeCommitments(
-            ring[index], signature.key_image, signature.responses[index], challenge, context);
+            ring_digest, ring[index], signature.key_image, signature.responses[index], challenge, context);
         if (!step) {
             throw std::runtime_error("Failed to compute simulated ring step");
         }
 
-        challenge = crypto::HashToScalar({message, step->l, step->r});
+        challenge =
+            ComputeChallenge(ring_digest, context, signature.key_image, message, step->l, step->r);
         if ((index + 1) % ring_size == 0) {
             signature.c0 = challenge;
         }
@@ -164,16 +227,18 @@ bool Verify(
 
     // 2. Recompute the challenge chain starting from c_0:
     //    L_j = s_j * G + c_j * P_j
-    //    R_j = s_j * H_p(P_j || ctx) + c_j * I
-    //    c_{j+1} = H_s(m || L_j || R_j)
+    //    R_j = s_j * H_p(H(Ring) || P_j || len(ctx) || ctx) + c_j * I
+    //    c_{j+1} = H_s(H(Ring) || len(ctx) || ctx || I || len(m) || m || L_j || R_j)
+    const crypto::Hash256 ring_digest = ComputeRingDigest(ring);
     Scalar challenge = signature.c0;
     for (std::size_t index = 0; index < ring_size; ++index) {
         const std::optional<Commitments> step = ComputeCommitments(
-            ring[index], signature.key_image, signature.responses[index], challenge, context);
+            ring_digest, ring[index], signature.key_image, signature.responses[index], challenge, context);
         if (!step) {
             return false;
         }
-        challenge = crypto::HashToScalar({message, step->l, step->r});
+        challenge =
+            ComputeChallenge(ring_digest, context, signature.key_image, message, step->l, step->r);
     }
 
     // 3. Accept if and only if the ring closes on the initial challenge: c_N == c_0.

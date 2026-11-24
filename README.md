@@ -2,7 +2,7 @@
 
 Minimal C++20 library for **Context-aware Linkable Ring Signatures (CLRS)** over `secp256k1`.
 
-Signatures are anonymously verifiable against a canonical `Ring` of public keys and produce a deterministic, context-bound key image `I = x_i * H_p(P_i || ctx)`: messages signed by the same key under the same `ContextId` share the same `key_image`, while different contexts remain unlinkable.
+Signatures are anonymously verifiable against a canonical `Ring` of public keys and produce a deterministic, ring- and context-bound key image `I = x_i * H_p(H(Ring) || P_i || len(ctx) || ctx)`: messages signed by the same key within the same `Ring` and `ContextId` share the same `key_image`, while different contexts or different rings remain unlinkable.
 
 ## Build & Test
 

@@ -170,11 +170,13 @@ Point HashToPoint(std::span<const std::span<const std::uint8_t>> parts) {
     static constexpr std::array<std::uint8_t, 8> kDomainTag = {
         'C', 'L', 'R', 'S', '-', 'H', 'p', ':'
     };
+    static constexpr std::array<std::uint8_t, 13> kSignDomainTag = {
+        'C', 'L', 'R', 'S', '-', 'H', 'p', '-', 's', 'i', 'g', 'n', ':'
+    };
     const auto* ctx = StaticSecpContext();
     detail::Sha256Ctx hasher;
     secp256k1_pubkey pk{};
     Point candidate{};
-    candidate[0] = 0x02;
 
     for (std::uint64_t counter = 0;
          counter <= static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max());
@@ -184,10 +186,17 @@ Point HashToPoint(std::span<const std::span<const std::uint8_t>> parts) {
         for (const auto& part : parts) {
             hasher.Update(part);
         }
-        const Hash256 h = hasher.FinalizeAndReset();
-        std::copy(h.begin(), h.end(), candidate.begin() + 1);
+        const Hash256 x = hasher.FinalizeAndReset();
+        candidate[0] = 0x02;
+        std::copy(x.begin(), x.end(), candidate.begin() + 1);
         if (secp256k1_ec_pubkey_parse(ctx, &pk, candidate.data(), candidate.size()) == 1) {
-            return SerializeCompressed(ctx, pk);
+            hasher.Update(kSignDomainTag);
+            hasher.Update(x);
+            const Hash256 sign_hash = hasher.FinalizeAndReset();
+            candidate[0] = static_cast<std::uint8_t>(0x02U | (sign_hash[0] & 0x01U));
+            if (secp256k1_ec_pubkey_parse(ctx, &pk, candidate.data(), candidate.size()) == 1) {
+                return SerializeCompressed(ctx, pk);
+            }
         }
     }
     throw std::runtime_error("HashToPoint counter exhausted");
