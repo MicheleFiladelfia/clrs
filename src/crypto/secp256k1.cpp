@@ -1,5 +1,5 @@
 #include "crypto/secp256k1.hpp"
-#include "clrs/crypto/random.hpp"
+#include "crypto/random.hpp"
 #include "crypto/sha256_internal.hpp"
 
 #include <secp256k1.h>
@@ -167,8 +167,8 @@ Point HashToPoint(std::initializer_list<std::span<const std::uint8_t>> parts) {
 }
 
 Point HashToPoint(std::span<const std::span<const std::uint8_t>> parts) {
-    static constexpr std::array<std::uint8_t, 12> kDomainTag = {
-        'R', 'u', 'n', 'e', 'R', 'i', 'n', 'g', '-', 'H', 'p', ':'
+    static constexpr std::array<std::uint8_t, 8> kDomainTag = {
+        'C', 'L', 'R', 'S', '-', 'H', 'p', ':'
     };
     const auto* ctx = StaticSecpContext();
     detail::Sha256Ctx hasher;
@@ -202,8 +202,8 @@ Scalar HashToScalar(std::initializer_list<std::span<const std::uint8_t>> parts) 
 }
 
 Scalar HashToScalar(std::span<const std::span<const std::uint8_t>> parts) {
-    static constexpr std::array<std::uint8_t, 12> kDomainTag = {
-        'R', 'u', 'n', 'e', 'R', 'i', 'n', 'g', '-', 'H', 's', ':'
+    static constexpr std::array<std::uint8_t, 8> kDomainTag = {
+        'C', 'L', 'R', 'S', '-', 'H', 's', ':'
     };
     detail::Sha256Ctx hasher;
 

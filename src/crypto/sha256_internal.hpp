@@ -2,8 +2,6 @@
 
 // Internal streaming SHA-256 context shared by crypto translation units.
 
-#include "clrs/crypto/sha256.hpp"
-
 #include <openssl/evp.h>
 
 #include <array>
@@ -12,7 +10,11 @@
 #include <span>
 #include <stdexcept>
 
-namespace clrs::crypto::detail {
+namespace clrs::crypto {
+
+using Hash256 = std::array<std::uint8_t, 32>;
+
+namespace detail {
 
 class Sha256Ctx {
 public:
@@ -64,4 +66,5 @@ private:
     EvpMdCtxPtr ctx_{EVP_MD_CTX_new(), &EVP_MD_CTX_free};
 };
 
-} // namespace clrs::crypto::detail
+} // namespace detail
+} // namespace clrs::crypto

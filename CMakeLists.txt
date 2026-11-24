@@ -47,7 +47,6 @@ add_library(clrs STATIC
     src/ring.cpp
     src/clrs.cpp
     src/crypto/random.cpp
-    src/crypto/sha256.cpp
     src/crypto/secp256k1.cpp
 )
 add_library(clrs::clrs ALIAS clrs)
@@ -86,7 +85,7 @@ if(CLRS_BUILD_TESTS)
         tests/crypto/secp256k1_test.cpp
     )
     target_include_directories(clrs_crypto_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(clrs_crypto_test PRIVATE clrs::clrs GTest::gtest_main)
+    target_link_libraries(clrs_crypto_test PRIVATE clrs::clrs GTest::gtest_main OpenSSL::Crypto)
     gtest_discover_tests(clrs_crypto_test)
 
     add_executable(clrs_test

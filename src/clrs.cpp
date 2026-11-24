@@ -1,5 +1,5 @@
 #include "clrs/clrs.hpp"
-#include "clrs/crypto/random.hpp"
+#include "crypto/random.hpp"
 #include "crypto/secp256k1.hpp"
 
 #include <optional>

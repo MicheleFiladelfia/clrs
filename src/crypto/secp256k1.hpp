@@ -45,14 +45,14 @@ using Point = std::array<std::uint8_t, 33>; // Compressed secp256k1 point
     std::span<const std::uint8_t, 32> b);
 
 // Deterministic hash-to-point H_p(data) onto secp256k1 via try-and-increment:
-// first valid compressed point 0x02 || SHA-256("RuneRing-Hp:" || uint32_be(ctr) || parts...).
+// first valid compressed point 0x02 || SHA-256("CLRS-Hp:" || uint32_be(ctr) || parts...).
 // Variable-time in the retry loop; callers must pass only public inputs (e.g., P_j || ctx).
 [[nodiscard]] Point HashToPoint(std::span<const std::uint8_t> data);
 [[nodiscard]] Point HashToPoint(std::initializer_list<std::span<const std::uint8_t>> parts);
 [[nodiscard]] Point HashToPoint(std::span<const std::span<const std::uint8_t>> parts);
 
 // Deterministic hash-to-scalar H_s(data) in [1, n - 1] via try-and-increment:
-// first valid scalar SHA-256("RuneRing-Hs:" || uint32_be(ctr) || parts...).
+// first valid scalar SHA-256("CLRS-Hs:" || uint32_be(ctr) || parts...).
 [[nodiscard]] Scalar HashToScalar(std::span<const std::uint8_t> data);
 [[nodiscard]] Scalar HashToScalar(std::initializer_list<std::span<const std::uint8_t>> parts);
 [[nodiscard]] Scalar HashToScalar(std::span<const std::span<const std::uint8_t>> parts);

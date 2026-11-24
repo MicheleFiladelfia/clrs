@@ -1,15 +1,34 @@
-#include "clrs/crypto/sha256.hpp"
+#include "crypto/sha256_internal.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <vector>
 
 namespace clrs::crypto {
 namespace {
+
+Hash256 Sha256(std::span<const std::uint8_t> data) {
+    detail::Sha256Ctx ctx;
+    ctx.Update(data);
+    return ctx.FinalizeAndReset();
+}
+
+Hash256 Sha256(std::span<const std::span<const std::uint8_t>> parts) {
+    detail::Sha256Ctx ctx;
+    for (const auto& part : parts) {
+        ctx.Update(part);
+    }
+    return ctx.FinalizeAndReset();
+}
+
+Hash256 Sha256(std::initializer_list<std::span<const std::uint8_t>> parts) {
+    return Sha256(std::span<const std::span<const std::uint8_t>>{parts.begin(), parts.size()});
+}
 
 std::span<const std::uint8_t> AsBytes(std::string_view s) noexcept {
     return {reinterpret_cast<const std::uint8_t*>(s.data()), s.size()};
@@ -48,8 +67,8 @@ TEST(CryptoSha256Test, MultipartDynamicSpanAndDomainSeparation) {
     };
     EXPECT_EQ(Sha256(std::span<const std::span<const std::uint8_t>>{dynamic_parts}), single);
 
-    const Hash256 tag1 = Sha256({AsBytes("RuneRing-tagA:"), AsBytes("payload")});
-    const Hash256 tag2 = Sha256({AsBytes("RuneRing-tagB:"), AsBytes("payload")});
+    const Hash256 tag1 = Sha256({AsBytes("CLRS-tagA:"), AsBytes("payload")});
+    const Hash256 tag2 = Sha256({AsBytes("CLRS-tagB:"), AsBytes("payload")});
     EXPECT_NE(tag1, tag2);
 }
 

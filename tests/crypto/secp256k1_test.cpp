@@ -1,5 +1,5 @@
 #include "crypto/secp256k1.hpp"
-#include "clrs/crypto/random.hpp"
+#include "crypto/random.hpp"
 
 #include <gtest/gtest.h>
 
@@ -279,7 +279,7 @@ TEST(CryptoHashToCurveTest, HashToScalarDeterministicValidAndDomainSeparated) {
     const std::vector<std::span<const std::uint8_t>> dyn = {AsBytes("a"), AsBytes("b"), AsBytes("c")};
     EXPECT_EQ(HashToScalar(std::span<const std::span<const std::uint8_t>>{dyn}), HashToScalar(AsBytes("abc")));
 
-    // Distinct domain tags ("RuneRing-Hp:" vs "RuneRing-Hs:") keep point x-coord and scalar independent
+    // Distinct domain tags ("CLRS-Hp:" vs "CLRS-Hs:") keep point x-coord and scalar independent
     const Point pt  = HashToPoint(AsBytes("same-input"));
     const Scalar sc = HashToScalar(AsBytes("same-input"));
     EXPECT_FALSE(std::equal(sc.bytes.begin(), sc.bytes.end(), pt.begin() + 1));
