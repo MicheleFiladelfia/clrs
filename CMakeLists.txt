@@ -88,4 +88,10 @@ if(CLRS_BUILD_TESTS)
     target_include_directories(clrs_crypto_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(clrs_crypto_test PRIVATE clrs::clrs GTest::gtest_main)
     gtest_discover_tests(clrs_crypto_test)
+
+    add_executable(clrs_test
+        tests/clrs_test.cpp
+    )
+    target_link_libraries(clrs_test PRIVATE clrs::clrs GTest::gtest_main)
+    gtest_discover_tests(clrs_test)
 endif()

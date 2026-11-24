@@ -1,16 +1,37 @@
 #include "clrs/ring.hpp"
+#include "crypto/secp256k1.hpp"
 
 #include <algorithm>
 #include <iterator>
-#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace clrs {
 
 Result<Ring, RingStatus> Ring::Create(std::span<const PublicKey> keys) {
-    (void)keys;
-    // TODO: Validate ring size (kMinRingSize..kMaxRingSize), curve points,
-    //       sort lexicographically, and reject duplicates.
-    throw std::logic_error("clrs::Ring::Create not implemented");
+    if (keys.size() < kMinRingSize) {
+        return Result<Ring, RingStatus>::Err(RingStatus::TooSmall);
+    }
+    if (keys.size() > kMaxRingSize) {
+        return Result<Ring, RingStatus>::Err(RingStatus::TooLarge);
+    }
+
+    for (const PublicKey& key : keys) {
+        if (!crypto::IsValidPoint(key.view())) {
+            return Result<Ring, RingStatus>::Err(RingStatus::InvalidPublicKey);
+        }
+    }
+
+    std::vector<PublicKey> sorted(keys.begin(), keys.end());
+    std::sort(sorted.begin(), sorted.end());
+
+    for (std::size_t i = 0; i + 1 < sorted.size(); ++i) {
+        if (sorted[i] == sorted[i + 1]) {
+            return Result<Ring, RingStatus>::Err(RingStatus::DuplicateKey);
+        }
+    }
+
+    return Result<Ring, RingStatus>::Ok(RingStatus::Ok, Ring(std::move(sorted)));
 }
 
 std::optional<std::size_t> Ring::IndexOf(const PublicKey& key) const noexcept {

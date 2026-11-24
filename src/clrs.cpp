@@ -7,15 +7,64 @@
 #include <utility>
 
 namespace clrs {
+namespace {
+
+struct Commitments {
+    crypto::Point l;
+    crypto::Point r;
+};
+
+bool IsValidKeyPair(const KeyPair& keys) {
+    if (!crypto::IsValidScalar(keys.secret_key.view())) {
+        return false;
+    }
+    const std::optional<crypto::Point> derived = crypto::ScalarMulBase(keys.secret_key.view());
+    return derived.has_value() && *derived == keys.public_key.bytes;
+}
+
+crypto::Point HashKeyWithContext(const PublicKey& key, const ContextId& context) {
+    const std::span<const std::uint8_t> ctx_bytes(
+        reinterpret_cast<const std::uint8_t*>(context.value.data()),
+        context.value.size());
+    return crypto::HashToPoint({key.view(), ctx_bytes});
+}
+
+// Computes L_j = s_j * G + c_j * P_j and R_j = s_j * H_p(P_j || ctx) + c_j * I.
+std::optional<Commitments> ComputeCommitments(
+    const PublicKey& member_key,
+    const KeyImage& key_image,
+    const Scalar& response,
+    const Scalar& challenge,
+    const ContextId& context) {
+    const crypto::Point hp = HashKeyWithContext(member_key, context);
+
+    const std::optional<crypto::Point> s_g = crypto::ScalarMulBase(response.view());
+    const std::optional<crypto::Point> c_p = crypto::ScalarMul(member_key.view(), challenge.view());
+    const std::optional<crypto::Point> s_hp = crypto::ScalarMul(hp, response.view());
+    const std::optional<crypto::Point> c_i = crypto::ScalarMul(key_image.view(), challenge.view());
+    if (!s_g || !c_p || !s_hp || !c_i) {
+        return std::nullopt;
+    }
+
+    const std::optional<crypto::Point> l = crypto::PointAdd(*s_g, *c_p);
+    const std::optional<crypto::Point> r = crypto::PointAdd(*s_hp, *c_i);
+    if (!l || !r) {
+        return std::nullopt;
+    }
+
+    return Commitments{.l = *l, .r = *r};
+}
+
+} // namespace
 
 KeyPair GenerateKeyPair() {
     SecretScalar secret = crypto::RandomSecretScalar();
-    const std::optional<crypto::Point> pub = crypto::ScalarMulBase(secret.view());
-    if (!pub) {
+    const std::optional<crypto::Point> public_point = crypto::ScalarMulBase(secret.view());
+    if (!public_point) {
         throw std::runtime_error("Failed to derive secp256k1 public key");
     }
     return KeyPair{
-        .public_key = PublicKey{*pub},
+        .public_key = PublicKey{*public_point},
         .secret_key = SecretKey(std::move(secret.bytes)),
     };
 }
@@ -25,14 +74,77 @@ Result<Signature, SignStatus> Sign(
     const Ring& ring,
     const ContextId& context,
     const KeyPair& signer_keys) {
-    (void)message;
-    (void)ring;
-    (void)context;
-    (void)signer_keys;
+    // 1. Validate signer key pair (x_i, P_i = x_i * G) and locate index i in {P_0, ..., P_{N-1}}.
+    if (!IsValidKeyPair(signer_keys)) {
+        return Result<Signature, SignStatus>::Err(SignStatus::InvalidKey);
+    }
 
-    
-    
-    throw std::logic_error("clrs::Sign not implemented");
+    const std::optional<std::size_t> signer_index = ring.IndexOf(signer_keys.public_key);
+    if (!signer_index) {
+        return Result<Signature, SignStatus>::Err(SignStatus::SignerNotInRing);
+    }
+
+    // 2. Compute context-bound key image: I = x_i * H_p(P_i || ctx).
+    const std::size_t ring_size = ring.size();
+    const crypto::Point hp_signer = HashKeyWithContext(ring[*signer_index], context);
+    const std::optional<crypto::Point> key_image_point =
+        crypto::ScalarMul(hp_signer, signer_keys.secret_key.view());
+    if (!key_image_point) {
+        throw std::runtime_error("Failed to compute context-bound key image");
+    }
+
+    // 3. Sample ephemeral nonce alpha and compute initial commitments:
+    //    L_i = alpha * G, R_i = alpha * H_p(P_i || ctx).
+    const SecretScalar alpha = crypto::RandomSecretScalar();
+    const std::optional<crypto::Point> l_signer = crypto::ScalarMulBase(alpha.view());
+    const std::optional<crypto::Point> r_signer = crypto::ScalarMul(hp_signer, alpha.view());
+    if (!l_signer || !r_signer) {
+        throw std::runtime_error("Failed to compute signer commitments");
+    }
+
+    Signature signature{};
+    signature.key_image = KeyImage{*key_image_point};
+    signature.responses.resize(ring_size);
+
+    // 4. Seed the challenge chain: c_{(i+1) mod N} = H_s(m || L_i || R_i).
+    Scalar challenge = crypto::HashToScalar({message, *l_signer, *r_signer});
+    if ((*signer_index + 1) % ring_size == 0) {
+        signature.c0 = challenge;
+    }
+
+    // 5. Simulate every other ring member j != i around the ring:
+    //    s_j <- random scalar
+    //    L_j = s_j * G + c_j * P_j
+    //    R_j = s_j * H_p(P_j || ctx) + c_j * I
+    //    c_{(j+1) mod N} = H_s(m || L_j || R_j)
+    for (std::size_t offset = 1; offset < ring_size; ++offset) {
+        const std::size_t index = (*signer_index + offset) % ring_size;
+        signature.responses[index] = crypto::RandomScalar();
+
+        const std::optional<Commitments> step = ComputeCommitments(
+            ring[index], signature.key_image, signature.responses[index], challenge, context);
+        if (!step) {
+            throw std::runtime_error("Failed to compute simulated ring step");
+        }
+
+        challenge = crypto::HashToScalar({message, step->l, step->r});
+        if ((index + 1) % ring_size == 0) {
+            signature.c0 = challenge;
+        }
+    }
+
+    // 6. Close both chains at signer index i: s_i = alpha - c_i * x_i (mod n).
+    const std::optional<SecretScalar> cx =
+        crypto::SecretScalarMulMod(challenge.view(), signer_keys.secret_key.view());
+    const std::optional<Scalar> closing_response =
+        cx ? crypto::ScalarSub(alpha.view(), cx->view()) : std::nullopt;
+    if (!closing_response) {
+        throw std::runtime_error("Failed to compute closing response");
+    }
+    signature.responses[*signer_index] = *closing_response;
+
+    // 7. Return sigma = (I, c_0, [s_0, ..., s_{N-1}]).
+    return Result<Signature, SignStatus>::Ok(SignStatus::Ok, std::move(signature));
 }
 
 bool Verify(
@@ -40,12 +152,32 @@ bool Verify(
     const Ring& ring,
     const ContextId& context,
     const Signature& signature) {
-    (void)message;
-    (void)ring;
-    (void)context;
-    (void)signature;
-    // TODO: Verify context-aware linkable ring signature (CLRS) over message.
-    throw std::logic_error("clrs::Verify not implemented");
+    // 1. Validate signature shape, key image point I, and initial challenge c_0.
+    const std::size_t ring_size = ring.size();
+    if (signature.responses.size() != ring_size) {
+        return false;
+    }
+    if (!crypto::IsValidPoint(signature.key_image.view()) ||
+        !crypto::IsValidScalar(signature.c0.view())) {
+        return false;
+    }
+
+    // 2. Recompute the challenge chain starting from c_0:
+    //    L_j = s_j * G + c_j * P_j
+    //    R_j = s_j * H_p(P_j || ctx) + c_j * I
+    //    c_{j+1} = H_s(m || L_j || R_j)
+    Scalar challenge = signature.c0;
+    for (std::size_t index = 0; index < ring_size; ++index) {
+        const std::optional<Commitments> step = ComputeCommitments(
+            ring[index], signature.key_image, signature.responses[index], challenge, context);
+        if (!step) {
+            return false;
+        }
+        challenge = crypto::HashToScalar({message, step->l, step->r});
+    }
+
+    // 3. Accept if and only if the ring closes on the initial challenge: c_N == c_0.
+    return crypto::ConstantTimeEqual(challenge.view(), signature.c0.view());
 }
 
 } // namespace clrs
