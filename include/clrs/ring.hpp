@@ -13,7 +13,7 @@ namespace clrs {
 
 // CLRS ring size bounds
 inline constexpr std::size_t kMinRingSize = 2;
-inline constexpr std::size_t kMaxRingSize = 29;
+inline constexpr std::size_t kMaxRingSize = 300;
 
 enum class [[nodiscard]] RingStatus {
     Ok,
