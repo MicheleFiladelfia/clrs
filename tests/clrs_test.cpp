@@ -268,5 +268,23 @@ TEST(ClrsTest, VerifyRejectsTamperingAndWrongInputs) {
     }
 }
 
+TEST(ClrsTest, IsValidKeyPairValidatesKeys) {
+    const KeyPair kp1 = GenerateKeyPair();
+    const KeyPair kp2 = GenerateKeyPair();
+    EXPECT_TRUE(IsValidKeyPair(kp1));
+
+    KeyPair swapped = GenerateKeyPair();
+    swapped.public_key = kp2.public_key;
+    EXPECT_FALSE(IsValidKeyPair(swapped));
+
+    KeyPair zero_sec = GenerateKeyPair();
+    zero_sec.secret_key = SecretKey{};
+    EXPECT_FALSE(IsValidKeyPair(zero_sec));
+
+    KeyPair zero_pub = GenerateKeyPair();
+    zero_pub.public_key = PublicKey{};
+    EXPECT_FALSE(IsValidKeyPair(zero_pub));
+}
+
 } // namespace
 } // namespace clrs

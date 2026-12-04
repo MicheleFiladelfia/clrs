@@ -27,6 +27,9 @@ enum class [[nodiscard]] SignStatus {
 // Generates a fresh secp256k1 KeyPair.
 [[nodiscard]] KeyPair GenerateKeyPair();
 
+// Returns true iff `keys.secret_key` is a valid secp256k1 scalar and `keys.public_key == secret_key * G`.
+[[nodiscard]] bool IsValidKeyPair(const KeyPair& keys);
+
 // Produces a context-aware linkable ring signature over `message` under `ring` and `context`.
 Result<Signature, SignStatus> Sign(
     std::span<const std::uint8_t> message,

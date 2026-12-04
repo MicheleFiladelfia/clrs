@@ -43,14 +43,6 @@ crypto::Hash256 ComputeRingDigest(const Ring& ring) {
     return hasher.FinalizeAndReset();
 }
 
-bool IsValidKeyPair(const KeyPair& keys) {
-    if (!crypto::IsValidScalar(keys.secret_key.view())) {
-        return false;
-    }
-    const std::optional<crypto::Point> derived = crypto::ScalarMulBase(keys.secret_key.view());
-    return derived.has_value() && *derived == keys.public_key.bytes;
-}
-
 crypto::Point HashKeyWithContext(
     const crypto::Hash256& ring_digest,
     const PublicKey& key,
@@ -114,6 +106,14 @@ std::optional<Commitments> ComputeCommitments(
 }
 
 } // namespace
+
+bool IsValidKeyPair(const KeyPair& keys) {
+    if (!crypto::IsValidScalar(keys.secret_key.view())) {
+        return false;
+    }
+    const std::optional<crypto::Point> derived = crypto::ScalarMulBase(keys.secret_key.view());
+    return derived.has_value() && *derived == keys.public_key.bytes;
+}
 
 KeyPair GenerateKeyPair() {
     SecretScalar secret = crypto::RandomSecretScalar();
