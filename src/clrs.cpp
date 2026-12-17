@@ -105,6 +105,29 @@ std::optional<Commitments> ComputeCommitments(
     return Commitments{.l = *l, .r = *r};
 }
 
+std::pair<crypto::Point, KeyImage> ComputeSignerKeyImage(
+    const crypto::Hash256& ring_digest,
+    const PublicKey& signer_key,
+    const SecretKey& secret_key,
+    const ContextId& context) {
+    const crypto::Point hp_signer = HashKeyWithContext(ring_digest, signer_key, context);
+    const std::optional<crypto::Point> key_image_point =
+        crypto::ScalarMul(hp_signer, secret_key.view());
+    if (!key_image_point) {
+        throw std::runtime_error("Failed to compute context-bound key image");
+    }
+    return {hp_signer, KeyImage{*key_image_point}};
+}
+
+Commitments ComputeInitialCommitments(const crypto::Point& hp_signer, const SecretScalar& alpha) {
+    const std::optional<crypto::Point> l_signer = crypto::ScalarMulBase(alpha.view());
+    const std::optional<crypto::Point> r_signer = crypto::ScalarMul(hp_signer, alpha.view());
+    if (!l_signer || !r_signer) {
+        throw std::runtime_error("Failed to compute signer commitments");
+    }
+    return Commitments{.l = *l_signer, .r = *r_signer};
+}
+
 } // namespace
 
 bool IsValidKeyPair(const KeyPair& keys) {
@@ -136,67 +159,49 @@ Result<Signature, SignStatus> Sign(
     if (!IsValidKeyPair(signer_keys)) {
         return Result<Signature, SignStatus>::Err(SignStatus::InvalidKey);
     }
-
     const std::optional<std::size_t> signer_index = ring.IndexOf(signer_keys.public_key);
     if (!signer_index) {
         return Result<Signature, SignStatus>::Err(SignStatus::SignerNotInRing);
     }
 
-    // 2. Compute canonical ring digest H(Ring) and context/ring-bound key image:
-    //    I = x_i * H_p(H(Ring) || P_i || len(ctx) || ctx).
-    const std::size_t ring_size = ring.size();
+    // 2. Compute canonical ring digest H(Ring) and context/ring-bound key image.
     const crypto::Hash256 ring_digest = ComputeRingDigest(ring);
-    const crypto::Point hp_signer = HashKeyWithContext(ring_digest, ring[*signer_index], context);
-    const std::optional<crypto::Point> key_image_point =
-        crypto::ScalarMul(hp_signer, signer_keys.secret_key.view());
-    if (!key_image_point) {
-        throw std::runtime_error("Failed to compute context-bound key image");
-    }
+    const auto [hp_signer, key_image] =
+        ComputeSignerKeyImage(ring_digest, ring[*signer_index], signer_keys.secret_key, context);
 
-    // 3. Sample ephemeral nonce alpha and compute initial commitments:
-    //    L_i = alpha * G, R_i = alpha * H_p(H(Ring) || P_i || len(ctx) || ctx).
+    // 3. Sample one-time nonce alpha and compute initial commitments (L_i, R_i).
     const SecretScalar alpha = crypto::RandomSecretScalar();
-    const std::optional<crypto::Point> l_signer = crypto::ScalarMulBase(alpha.view());
-    const std::optional<crypto::Point> r_signer = crypto::ScalarMul(hp_signer, alpha.view());
-    if (!l_signer || !r_signer) {
-        throw std::runtime_error("Failed to compute signer commitments");
-    }
+    const Commitments init = ComputeInitialCommitments(hp_signer, alpha);
 
     Signature signature{};
-    signature.key_image = KeyImage{*key_image_point};
-    signature.responses.resize(ring_size);
+    signature.key_image = key_image;
+    signature.responses.resize(ring.size());
 
-    // 4. Seed the challenge chain:
-    //    c_{(i+1) mod N} = H_s(H(Ring) || len(ctx) || ctx || I || len(m) || m || L_i || R_i).
-    Scalar challenge =
-        ComputeChallenge(ring_digest, context, signature.key_image, message, *l_signer, *r_signer);
+    // 4. Seed the challenge chain and simulate every other ring member j != i.
+    const std::size_t ring_size = ring.size();
+    Scalar challenge = ComputeChallenge(ring_digest, context, key_image, message, init.l, init.r);
     if ((*signer_index + 1) % ring_size == 0) {
         signature.c0 = challenge;
     }
-
-    // 5. Simulate every other ring member j != i around the ring:
-    //    s_j <- random scalar
-    //    L_j = s_j * G + c_j * P_j
-    //    R_j = s_j * H_p(H(Ring) || P_j || len(ctx) || ctx) + c_j * I
-    //    c_{(j+1) mod N} = H_s(H(Ring) || len(ctx) || ctx || I || len(m) || m || L_j || R_j)
     for (std::size_t offset = 1; offset < ring_size; ++offset) {
         const std::size_t index = (*signer_index + offset) % ring_size;
         signature.responses[index] = crypto::RandomScalar();
 
         const std::optional<Commitments> step = ComputeCommitments(
-            ring_digest, ring[index], signature.key_image, signature.responses[index], challenge, context);
+            ring_digest, ring[index], signature.key_image,
+            signature.responses[index], challenge, context);
         if (!step) {
             throw std::runtime_error("Failed to compute simulated ring step");
         }
 
-        challenge =
-            ComputeChallenge(ring_digest, context, signature.key_image, message, step->l, step->r);
+        challenge = ComputeChallenge(
+            ring_digest, context, signature.key_image, message, step->l, step->r);
         if ((index + 1) % ring_size == 0) {
             signature.c0 = challenge;
         }
     }
 
-    // 6. Close both chains at signer index i: s_i = alpha - c_i * x_i (mod n).
+    // 5. Close both chains at signer index i: s_i = alpha - c_i * x_i (mod n).
     const std::optional<SecretScalar> cx =
         crypto::SecretScalarMulMod(challenge.view(), signer_keys.secret_key.view());
     const std::optional<Scalar> closing_response =
@@ -206,7 +211,6 @@ Result<Signature, SignStatus> Sign(
     }
     signature.responses[*signer_index] = *closing_response;
 
-    // 7. Return sigma = (I, c_0, [s_0, ..., s_{N-1}]).
     return Result<Signature, SignStatus>::Ok(SignStatus::Ok, std::move(signature));
 }
 
